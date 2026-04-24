@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Severe Weather Live Dashboard</title>
+
+<style>
+  body {
+    margin: 0;
+    background: #070a12;
+    color: #e8eefc;
+    font-family: system-ui, Arial, sans-serif;
+  }
+
+  header {
+    padding: 24px;
+    text-align: center;
+    background: linear-gradient(90deg, #1b2a4a, #0b0f1a);
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+  }
+
+  h1 { margin: 0; font-size: 22px; }
+  .sub { opacity: 0.7; font-size: 13px; }
+
+  .controls {
+    display: flex;
+    justify-content: center;
+    padding: 15px;
+  }
+
+  button {
+    padding: 10px 14px;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: 600;
+    background: #ff3b3b;
+    color: white;
+  }
+
+  #statusBox {
+    text-align: center;
+    padding: 10px;
+    font-size: 14px;
+  }
+
+  .usTimeWrap {
+    margin-top: 6px;
+    opacity: 0.75;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .container {
+    max-width: 1200px;
+    margin: auto;
+    padding: 20px;
+    display: flex;
+    gap: 20px;
+  }
+
+  .column {
+    flex: 1;
+  }
+
+  .sectionTitle {
+    font-size: 16px;
+    margin: 10px 0;
+    padding-left: 10px;
+    border-left: 4px solid #4a90e2;
+  }
+
+  .card {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.08);
+    padding: 14px;
+    border-radius: 14px;
+    margin: 12px 0;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+
+  .card:hover {
+    transform: scale(1.01);
+    background: rgba(255,255,255,0.08);
+  }
+
+  .tornado { border-left: 4px solid #ff3b3b; }
+  .severe { border-left: 4px solid #ffb020; }
+
+  .meta {
+    font-size: 12px;
+    opacity: 0.7;
+    margin-top: 5px;
+  }
+
+  .details {
+    display: none;
+    margin-top: 10px;
+    font-size: 13px;
+    white-space: pre-wrap;
+  }
+
+  .line {
+    height: 2px;
+    background: rgba(255,255,255,0.2);
+    margin: 30px 0;
+  }
+
+  @keyframes flashLoop {
+    0% { background: rgba(255,60,60,0.55); }
+    50% { background: rgba(255,255,255,0.05); }
+    100% { background: rgba(255,60,60,0.55); }
+  }
+
+  .flash {
+    animation: flashLoop 1.2s infinite;
+  }
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>🌪️ Severe Weather Dashboard</h1>
+  <div class="sub">Tornado links | Severe Thunderstorm rechts</div>
+</header>
+
+<div class="controls">
+  <button id="stopAlarm">🔇 Alarm stoppen</button>
+</div>
+
+<!-- STATUS + US TIME BOX -->
+<div id="statusBox">
+  <div id="status">Verbinde mit NWS API...</div>
+  <div class="usTimeWrap">
+    <div id="ustime12"></div>
+    <div id="ustime24"></div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="column">
+    <div class="sectionTitle">🌪️ Tornado Warnings</div>
+    <div id="tornado"></div>
+  </div>
+
+  <div class="column">
+    <div class="sectionTitle">⛈️ Severe Thunderstorm Warnings</div>
+    <div id="severe"></div>
+  </div>
+</div>
+
+<audio id="alarm" src="Long_Amber.mp3" preload="auto"></audio>
+
+<script>
+let lastIds = new Set();
+const alarm = document.getElementById("alarm");
+alarm.volume = 0.1;
+
+const STATES = ["TX","OK","KS","NE","MO","SD","IA"];
+const EVENTS = new Set(["Tornado Warning","Severe Thunderstorm Warning"]);
+
+function inAlley(text="") {
+  return STATES.some(s => text.includes(s));
+}
+
+function isNew(time) {
+  return (new Date() - new Date(time)) < 10 * 60 * 1000;
+}
+
+function isOld(time) {
+  return (new Date() - new Date(time)) >= 10 * 60 * 1000;
+}
+
+function createCard(a, type, flash=false) {
+  const div = document.createElement("div");
+  div.className = "card " + (type === "tornado" ? "tornado" : "severe");
+
+  if (flash) div.classList.add("flash");
+
+  div.innerHTML = `
+    <b>${a.title}</b>
+    <div class="meta">${a.event} • ${new Date(a.time).toLocaleString()}</div>
+    <div class="details">${a.desc || "Keine Details verfügbar"}</div>
+  `;
+
+  div.onclick = () => {
+    const d = div.querySelector(".details");
+    d.style.display = d.style.display === "block" ? "none" : "block";
+  };
+
+  return div;
+}
+
+document.getElementById("stopAlarm").onclick = () => {
+  alarm.pause();
+  alarm.currentTime = 0;
+  document.querySelectorAll(".flash").forEach(el => el.classList.remove("flash"));
+  document.getElementById("status").innerText = "🔇 Alarm gestoppt";
+};
+
+// 🌍 US TIME
+function updateUSTime() {
+  const now = new Date();
+
+  const opt12 = {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true
+  };
+
+  const opt24 = {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  };
+
+  document.getElementById("ustime12").innerText =
+    "🕒 US Time (AM/PM): " + now.toLocaleTimeString("en-US", opt12);
+
+  document.getElementById("ustime24").innerText =
+    "🕒 US Time (24h): " + now.toLocaleTimeString("en-US", opt24);
+}
+
+updateUSTime();
+setInterval(updateUSTime, 1000);
+
+async function load() {
+  try {
+    const res = await fetch("https://api.weather.gov/alerts/active");
+    const data = await res.json();
+
+    let alerts = data.features
+      .filter(a => EVENTS.has(a.properties.event))
+      .filter(a => inAlley(a.properties.areaDesc))
+      .map(a => ({
+        id: a.id,
+        title: a.properties.headline,
+        desc: a.properties.description,
+        time: a.properties.sent,
+        event: a.properties.event
+      }))
+      .sort((a,b) => new Date(b.time) - new Date(a.time));
+
+    const tornadoBox = document.getElementById("tornado");
+    const severeBox = document.getElementById("severe");
+
+    tornadoBox.innerHTML = "";
+    severeBox.innerHTML = "";
+
+    if (!alerts.length) {
+      document.getElementById("status").innerText = "🌤️ Keine aktiven Warnungen";
+      return;
+    }
+
+    document.getElementById("status").innerText = "⚠️ Live Severe Weather Alerts";
+
+    const tornadoAlerts = alerts.filter(a => a.event === "Tornado Warning");
+    const severeAlerts = alerts.filter(a => a.event === "Severe Thunderstorm Warning");
+
+    function render(list, box, type) {
+      const neu = list.filter(a => isNew(a.time));
+      const alt = list.filter(a => isOld(a.time));
+
+      neu.forEach(a => {
+        const isTrulyNew = !lastIds.has(a.id);
+        box.appendChild(createCard(a, type, isTrulyNew));
+      });
+
+      if (neu.length && alt.length) {
+        const l = document.createElement("div");
+        l.className = "line";
+        box.appendChild(l);
+      }
+
+      alt.forEach(a => {
+        box.appendChild(createCard(a, type, false));
+      });
+    }
+
+    render(tornadoAlerts, tornadoBox, "tornado");
+    render(severeAlerts, severeBox, "severe");
+
+    alerts.forEach(a => {
+      if (!lastIds.has(a.id)) {
+        alarm.currentTime = 0;
+        alarm.play().catch(()=>{});
+        lastIds.add(a.id);
+      }
+    });
+
+  } catch(e) {
+    document.getElementById("status").innerText = "❌ Fehler beim Laden";
+  }
+}
+
+load();
+setInterval(load, 18000);
+</script>
+
+</body>
+</html>
